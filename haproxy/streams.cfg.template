@@ -36,8 +36,8 @@ frontend http_in
     # Certbot listens on 127.0.0.1:${ACME_PORT} only while it is running.
     bind *:80
     acl acme path_beg /.well-known/acme-challenge/
+${HTTP_REDIRECT}
     use_backend acme if acme
-    http-request redirect scheme https code 301 port ${HTTPS_PORT} if !acme
 
 backend acme
     mode http
@@ -47,10 +47,13 @@ frontend streaming
     # haproxy/certbot.sh installs one combined PEM in this directory:
     # /etc/ssl/private/streams/${HOST_PREFIX}.${DOMAIN}.pem
     # A wildcard certificate can replace the directory with one crt line.
-    bind *:${HTTPS_PORT} ssl crt /etc/ssl/private/streams/ alpn h2,http/1.1
-    ssl-min-ver TLSv1.2
+    bind *:${HTTPS_PORT} ssl crt /etc/ssl/private/streams/ alpn h2,http/1.1 ssl-min-ver TLSv1.2
+
+${HSTS_HEADER}
 
 @@HOST_ACLS@@
+    # The publish-check endpoint is container-local. Never expose /internal/.
+    http-request deny deny_status 404 if { path_beg /internal/ }
     http-request deny deny_status 404 if !known_host
 
 @@USE_BACKENDS@@

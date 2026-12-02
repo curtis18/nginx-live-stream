@@ -49,17 +49,21 @@ fail() {
 
 usage() {
     cat <<'EOF'
-Usage: haproxy/render.sh [--container N]
+Usage: haproxy/render.sh [--container N] [--prune-logs]
 
 Read .env and write local files for the selected streams. The default count
 is STREAM_COUNT, or 9 when that setting is absent. N must be from 1 to 9.
 
   --container N    Run this render for N streams. Overrides STREAM_COUNT.
+  --prune-logs     Remove log directories above the selected count even when
+                   they hold rotated archives. Without it, only directories
+                   with zero-byte logs are removed.
   --help           Show this help and exit.
 
-Writes compose.yaml, haproxy/streams.cfg, and haproxy/certbot.sh. An empty
-CERTBOT_EMAIL leaves the Let's Encrypt account contact unset. Does not edit
-/etc/haproxy/haproxy.cfg, run certbot, or reload HAProxy.
+Writes compose.yaml, haproxy/streams.cfg, and haproxy/certbot.sh, and creates
+one directory per stream under LOG_DIR. An empty CERTBOT_EMAIL leaves the
+Let's Encrypt account contact unset. Does not edit /etc/haproxy/haproxy.cfg,
+run certbot, or reload HAProxy.
 EOF
 }
 
@@ -126,12 +130,71 @@ apply_marker() {
     ' "$src" > "$dest"
 }
 
+check_bool() {
+    key=$1
+    value=$2
+    case "$value" in
+        1|true|TRUE|yes|YES|on|ON) printf '1' ;;
+        0|false|FALSE|no|NO|off|OFF) printf '0' ;;
+        "") printf '1' ;;
+        *) fail "$key must be 0 or 1" ;;
+    esac
+}
+
+# Remove log directories above the selected stream count. A directory that
+# holds only zero-byte logs is removed. One with rotated archives is kept and
+# reported unless --prune-logs was given.
+prune_log_dirs() {
+    keep=$1
+    i=$((keep + 1))
+    while [ "$i" -le 9 ]; do
+        dir="$log_root/stream-$i"
+        i=$((i + 1))
+        [ -d "$dir" ] || continue
+
+        if [ "$prune_logs" = "1" ]; then
+            if rm -rf "$dir" 2>/dev/null; then
+                echo "haproxy/render.sh: removed $dir (--prune-logs)"
+            else
+                echo "haproxy/render.sh: could not remove $dir; remove it manually" >&2
+            fi
+            continue
+        fi
+
+        has_data=0
+        for entry in "$dir"/* "$dir"/.[!.]*; do
+            [ -e "$entry" ] || continue
+            case "$entry" in
+                */.last-rotate-*) continue ;;
+            esac
+            if [ -s "$entry" ]; then
+                has_data=1
+            fi
+        done
+        if [ "$has_data" = "1" ]; then
+            echo "haproxy/render.sh: keeping $dir because it holds log data; remove it or rerun with --prune-logs" >&2
+            continue
+        fi
+        rm -f "$dir"/* "$dir"/.[!.]* 2>/dev/null || true
+        if rmdir "$dir" 2>/dev/null; then
+            echo "haproxy/render.sh: removed empty $dir"
+        else
+            echo "haproxy/render.sh: could not remove $dir; remove it manually" >&2
+        fi
+    done
+}
+
 container_arg=""
+prune_logs=0
 while [ $# -gt 0 ]; do
     case $1 in
         --help)
             usage
             exit 0
+            ;;
+        --prune-logs)
+            prune_logs=1
+            shift
             ;;
         --container)
             if [ $# -lt 2 ]; then
@@ -169,6 +232,31 @@ ACME_PORT=$(read_env ACME_PORT 9080)
 check_port ACME_PORT "$ACME_PORT"
 HTTPS_PORT=$(read_env HTTPS_PORT 443)
 check_port HTTPS_PORT "$HTTPS_PORT"
+
+if [ "$HTTPS_PORT" = "443" ]; then
+    HTTP_REDIRECT='    http-request redirect scheme https code 301 if !acme'
+else
+    HTTP_REDIRECT="    http-request redirect location https://%[req.hdr(host),field(1,:)]:${HTTPS_PORT}%[url] code 301 if !acme"
+fi
+export HTTP_REDIRECT
+
+HSTS_DEFAULT=0
+if [ "$HTTPS_PORT" = "443" ]; then
+    HSTS_DEFAULT=1
+fi
+HSTS_ENABLED=$(read_env HSTS_ENABLED "$HSTS_DEFAULT")
+case "$HSTS_ENABLED" in
+    1|true|TRUE|yes|YES|on|ON) HSTS_ENABLED=1 ;;
+    0|false|FALSE|no|NO|off|OFF) HSTS_ENABLED=0 ;;
+    *) fail "HSTS_ENABLED must be 0 or 1" ;;
+esac
+if [ "$HSTS_ENABLED" = "1" ]; then
+    HSTS_HEADER='    http-response set-header Strict-Transport-Security "max-age=31536000"'
+else
+    HSTS_HEADER='    # HSTS disabled. Set HSTS_ENABLED=1 only when this host owns port 443 for these names.'
+fi
+export HSTS_HEADER
+
 CERTBOT_EMAIL=$(read_env CERTBOT_EMAIL "")
 if [ -n "$CERTBOT_EMAIL" ]; then
     check_email "$CERTBOT_EMAIL"
@@ -177,6 +265,16 @@ if [ -n "$CERTBOT_EMAIL" ]; then
 else
     CERTBOT_ACCOUNT_ARGS="--register-unsafely-without-email"
     CERTBOT_HELP_CONTACT="Uses --register-unsafely-without-email. The Let's Encrypt account contact stays empty."
+fi
+
+log_dir=$(read_env LOG_DIR "./logs")
+[ -n "$log_dir" ] || log_dir="./logs"
+case "$log_dir" in
+    /*) log_root=$log_dir ;;
+    *) log_root="$root/${log_dir#./}" ;;
+esac
+if ! mkdir -p "$log_root" 2>/dev/null; then
+    fail "cannot create LOG_DIR $log_root"
 fi
 
 acls=$(mktemp)
@@ -199,6 +297,8 @@ fi
 STREAM_NAMES=""
 STREAM_NAME_COMMENTS=""
 CERTBOT_HELP_NAMES=""
+PUBLISH_TOKEN_DEFAULT=$(check_bool PUBLISH_TOKEN_ENABLED "$(read_env PUBLISH_TOKEN_ENABLED 1)")
+TOKEN_OVERRIDES=""
 i=1
 while [ "$i" -le "$STREAM_COUNT" ]; do
     nn=$(printf '%02d' "$i")
@@ -207,6 +307,12 @@ while [ "$i" -le "$STREAM_COUNT" ]; do
     check_port "HTTP_PORT_$i" "$port"
     rtmp=$((1934 + i))
     http=$((18079 + i))
+
+    pt_enabled=$(read_env "PUBLISH_TOKEN_ENABLED_$i" "$PUBLISH_TOKEN_DEFAULT")
+    pt_enabled=$(check_bool "PUBLISH_TOKEN_ENABLED_$i" "$pt_enabled")
+    if [ "$pt_enabled" = "0" ]; then
+        TOKEN_OVERRIDES="${TOKEN_OVERRIDES} stream-$i"
+    fi
 
     printf '    acl known_host req.hdr(host),field(1,:) -i %s\n' "$host" >> "$acls"
     printf '    use_backend stream%s if { req.hdr(host),field(1,:) -i %s }\n' "$nn" "$host" >> "$uses"
@@ -218,8 +324,14 @@ backend stream${nn}
     server stream${nn} 127.0.0.1:${port} check inter 5s fall 3 rise 2
 
 EOF
-    sed -e "s/@@N@@/$i/g" -e "s/@@RTMP@@/$rtmp/g" -e "s/@@HTTP@@/$http/g" "$proto" >> "$services"
+    sed -e "s/@@N@@/$i/g" -e "s/@@RTMP@@/$rtmp/g" -e "s/@@HTTP@@/$http/g" \
+        -e "s/@@PT_ENABLED@@/$pt_enabled/g" "$proto" >> "$services"
     echo >> "$services"
+
+    # Create the log directory before Docker does. A bind mount that Docker
+    # creates is root-owned and needs sudo to read.
+    mkdir -p "$log_root/stream-$i" 2>/dev/null || true
+    chmod 0755 "$log_root/stream-$i" 2>/dev/null || true
 
     if [ -n "$STREAM_NAMES" ]; then
         STREAM_NAMES="$STREAM_NAMES $host"
@@ -232,6 +344,9 @@ EOF
 "
     i=$((i + 1))
 done
+
+prune_log_dirs "$STREAM_COUNT"
+
 
 compose_output=$root/compose.yaml
 if ! apply_marker "$root/compose.yaml.template" "# @@SERVICES@@" "$services" "$staged"; then
@@ -246,7 +361,7 @@ awk '
 
 export DOMAIN HOST_PREFIX ACME_PORT HTTPS_PORT CERTBOT_EMAIL STREAM_NAMES STREAM_NAME_COMMENTS
 export CERTBOT_ACCOUNT_ARGS CERTBOT_HELP_CONTACT CERTBOT_HELP_NAMES
-subst='${DOMAIN} ${HOST_PREFIX} ${ACME_PORT} ${HTTPS_PORT} ${CERTBOT_EMAIL} ${STREAM_NAMES} ${STREAM_NAME_COMMENTS} ${CERTBOT_ACCOUNT_ARGS} ${CERTBOT_HELP_CONTACT} ${CERTBOT_HELP_NAMES}'
+subst='${DOMAIN} ${HOST_PREFIX} ${ACME_PORT} ${HTTPS_PORT} ${HTTP_REDIRECT} ${HSTS_HEADER} ${CERTBOT_EMAIL} ${STREAM_NAMES} ${STREAM_NAME_COMMENTS} ${CERTBOT_ACCOUNT_ARGS} ${CERTBOT_HELP_CONTACT} ${CERTBOT_HELP_NAMES}'
 
 if ! apply_marker "$template" "@@HOST_ACLS@@" "$acls" "$staged"; then
     fail "streams.cfg.template is missing @@HOST_ACLS@@"
@@ -260,6 +375,10 @@ fi
 envsubst "$subst" < "$staged" > "$output"
 echo "haproxy/render.sh: wrote $compose_output ($STREAM_COUNT streams)"
 echo "haproxy/render.sh: wrote $output"
+if [ -n "$TOKEN_OVERRIDES" ]; then
+    echo "haproxy/render.sh: PUBLISH_TOKEN disabled for:${TOKEN_OVERRIDES}"
+fi
+echo "haproxy/render.sh: log directories under $log_root"
 
 certbot_output=$root/haproxy/certbot.sh
 cert_tmp=$(mktemp)
