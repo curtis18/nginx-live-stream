@@ -314,8 +314,8 @@ Defaults, all controlled from `.env`:
 - `record_unique on`
 - `RECORD_INTERVAL=1h`
 - `RECORD_MAX_SIZE=2048m` (2 GiB)
-- After each recording segment closes, ffmpeg remuxes the FLV to MP4.
-- `recordings-cleanup` runs by default and deletes files older than `RECORD_RETENTION_DAYS` (default 14) every hour.
+- After each recording segment closes, ffmpeg remuxes the FLV to MP4 and deletes the FLV when the remux succeeds. A failed remux leaves the FLV until it ages out.
+- `recordings-cleanup` runs by default. Every 10 minutes it deletes an FLV that already has an MP4, then deletes files older than `RECORD_RETENTION_HOURS` (default 2). `RECORD_RETENTION_DAYS` is not read.
 
 List recordings:
 
@@ -401,7 +401,7 @@ RTMP is plaintext and has no TLS.
 - `docker inspect` exposes `CONTROL_PASSWORD`, `VIEWER_PASSWORD`, and `PUBLISH_TOKEN`. Use the matching `*_FILE` setting with a mounted file or Docker secret if that matters.
 - Passwords are stored as SHA-512 crypt (`$6$`) in a `0640 root:nginx` file.
 - Containers drop all capabilities except the seven nginx needs (`CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `KILL`, `NET_BIND_SERVICE`, `SETGID`, `SETUID`), and set `no-new-privileges`, `pids_limit`, `mem_limit`, `cpus`, and a size-limited `/tmp`.
-- `RECORD_ENABLED=0` removes the ffmpeg remux step for publisher-supplied FLV. Leave recording on only if you need it.
+- `RECORD_ENABLED=0` records nothing. Leave recording on for a short MP4 cache. `RECORD_RETENTION_HOURS` (default 2) is how long that cache is kept.
 
 Set `RTMP_BIND` to a private address if publishers are on a VPN:
 
@@ -443,7 +443,7 @@ LOG_RETENTION_DAYS=30
 RECORD_ENABLED=1
 RECORD_MAX_SIZE=2048m
 RECORD_INTERVAL=1h
-RECORD_RETENTION_DAYS=14
+RECORD_RETENTION_HOURS=2
 
 # Public names: stream01.example.com through stream09.example.com by default.
 DOMAIN=example.com

@@ -91,7 +91,8 @@ COPY nginx.conf /etc/nginx/nginx.conf
 COPY docker/stat-content-type.js /etc/nginx/stat.js
 COPY www/ /www/
 COPY docker-entrypoint.d/ /docker-entrypoint.d/
-RUN chmod +x /docker-entrypoint.d/*.sh \
+COPY docker/remux-recording.sh /usr/local/bin/remux-recording.sh
+RUN chmod +x /docker-entrypoint.d/*.sh /usr/local/bin/remux-recording.sh \
     && nginx -t
 
 VOLUME /var/rec

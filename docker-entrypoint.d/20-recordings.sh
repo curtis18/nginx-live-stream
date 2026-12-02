@@ -65,7 +65,7 @@ if [ "$enabled" = "1" ]; then
         printf 'record_interval %s;\n' "$interval"
         printf 'record_max_size %s;\n' "$max_size"
         printf 'record all;\n'
-        printf 'exec_record_done ffmpeg -y -i $path -c copy $dirname/$basename.mp4;\n'
+        printf '%s\n' 'exec_record_done /usr/local/bin/remux-recording.sh $path $dirname $basename;'
     } > "$tmp"
 else
     printf 'record off;\n' > "$tmp"

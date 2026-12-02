@@ -84,7 +84,7 @@ services:
       - ${LOG_DIR:-./logs}/stream-@@N@@:/var/log/nginx-live
 # @@END@@
 
-  # Delete recordings older than RECORD_RETENTION_DAYS. This runs by default.
+  # Delete recordings older than RECORD_RETENTION_HOURS. This runs by default.
   recordings-cleanup:
     image: alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
     container_name: nginx-live-cleanup
@@ -102,7 +102,7 @@ services:
     tmpfs:
       - /tmp:size=8m
     environment:
-      RECORD_RETENTION_DAYS: ${RECORD_RETENTION_DAYS:-14}
+      RECORD_RETENTION_HOURS: ${RECORD_RETENTION_HOURS:-2}
     command: ["/bin/sh", "/usr/local/bin/cleanup-recordings.sh"]
     volumes:
       - recordings:/var/rec
