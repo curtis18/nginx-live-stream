@@ -66,7 +66,8 @@ RUN apk add --no-cache \
         '    rtmp_stat all;' \
         '    xslt_stylesheet /etc/nginx/stat.xsl;' \
         '}' > /etc/nginx/control.conf \
-    && : > /etc/nginx/viewer-auth.conf \
+    && : > /etc/nginx/player-auth.conf \
+    && : > /etc/nginx/hls-auth.conf \
     && printf '%s\n' \
         'set_real_ip_from 127.0.0.1;' \
         'set_real_ip_from ::1;' \

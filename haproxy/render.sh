@@ -137,18 +137,17 @@ check_bool() {
         1|true|TRUE|yes|YES|on|ON) printf '1' ;;
         0|false|FALSE|no|NO|off|OFF) printf '0' ;;
         "") printf '1' ;;
-        *) fail "$key must be 0 or 1" ;;
+        *) fail "$key must be on or off" ;;
     esac
 }
 
-check_viewer_auth() {
+check_hls_auth() {
     key=$1
     value=$2
     case "$value" in
-        auto|AUTO|"") printf 'auto' ;;
-        on|ON|true|TRUE|1) printf 'on' ;;
-        off|OFF|false|FALSE|0) printf 'off' ;;
-        *) fail "$key must be auto, on, or off" ;;
+        on|ON|1|"") printf 'on' ;;
+        off|OFF|0) printf 'off' ;;
+        *) fail "$key must be on or off" ;;
     esac
 }
 
@@ -310,8 +309,8 @@ STREAM_NAME_COMMENTS=""
 CERTBOT_HELP_NAMES=""
 PUBLISH_TOKEN_DEFAULT=$(check_bool PUBLISH_TOKEN_ENABLED "$(read_env PUBLISH_TOKEN_ENABLED 1)")
 TOKEN_OVERRIDES=""
-VIEWER_AUTH_DEFAULT=$(check_viewer_auth VIEWER_AUTH "$(read_env VIEWER_AUTH auto)")
-VIEWER_PUBLIC=""
+HLS_AUTH_DEFAULT=$(check_hls_auth HLS_AUTH "$(read_env HLS_AUTH on)")
+HLS_PUBLIC=""
 i=1
 while [ "$i" -le "$STREAM_COUNT" ]; do
     nn=$(printf '%02d' "$i")
@@ -327,10 +326,10 @@ while [ "$i" -le "$STREAM_COUNT" ]; do
         TOKEN_OVERRIDES="${TOKEN_OVERRIDES} stream-$i"
     fi
 
-    viewer_auth=$(read_env "VIEWER_AUTH_$i" "$VIEWER_AUTH_DEFAULT")
-    viewer_auth=$(check_viewer_auth "VIEWER_AUTH_$i" "$viewer_auth")
-    if [ "$viewer_auth" = "off" ]; then
-        VIEWER_PUBLIC="${VIEWER_PUBLIC} stream-$i"
+    hls_auth=$(read_env "HLS_AUTH_$i" "$HLS_AUTH_DEFAULT")
+    hls_auth=$(check_hls_auth "HLS_AUTH_$i" "$hls_auth")
+    if [ "$hls_auth" = "off" ]; then
+        HLS_PUBLIC="${HLS_PUBLIC} stream-$i"
     fi
 
     printf '    acl known_host req.hdr(host),field(1,:) -i %s\n' "$host" >> "$acls"
@@ -345,7 +344,7 @@ backend stream${nn}
 EOF
     sed -e "s/@@N@@/$i/g" -e "s/@@RTMP@@/$rtmp/g" -e "s/@@HTTP@@/$http/g" \
         -e "s/@@PT_ENABLED@@/$pt_enabled/g" \
-        -e "s/@@VIEWER_AUTH@@/$viewer_auth/g" "$proto" >> "$services"
+        -e "s/@@HLS_AUTH@@/$hls_auth/g" "$proto" >> "$services"
     echo >> "$services"
 
     # Create the log directory before Docker does. A bind mount that Docker
@@ -398,8 +397,8 @@ echo "haproxy/render.sh: wrote $output"
 if [ -n "$TOKEN_OVERRIDES" ]; then
     echo "haproxy/render.sh: PUBLISH_TOKEN disabled for:${TOKEN_OVERRIDES}"
 fi
-if [ -n "$VIEWER_PUBLIC" ]; then
-    echo "haproxy/render.sh: viewer auth disabled for:${VIEWER_PUBLIC}"
+if [ -n "$HLS_PUBLIC" ]; then
+    echo "haproxy/render.sh: HLS auth disabled for:${HLS_PUBLIC}"
 fi
 echo "haproxy/render.sh: log directories under $log_root"
 

@@ -7,7 +7,7 @@ Nine isolated nginx RTMP/HLS stream containers.
 - HAProxy terminates TLS on **HTTPS_PORT** (default **443**) and forwards each public hostname to one container.
 - The container HTTP ports in `.env` (default **18080–18088**) are bound to loopback and are only for HAProxy.
 - Recordings are written to one shared Docker volume and cleaned up automatically.
-- The player page, `/stream.json`, and HLS use viewer Basic Auth. `VIEWER_AUTH=auto` keeps them protected whenever a password exists, and `VIEWER_AUTH=off` always makes playback public. `VIEWER_AUTH_N` sets one container.
+- The browser player always requires `AUTH_USER` and `AUTH_PASSWORD`. Direct HLS uses that same login when `HLS_AUTH=on`, and stays public when `HLS_AUTH=off`. `HLS_AUTH_N` sets one container.
 - RTMP publishing can require a token (`PUBLISH_TOKEN`) and, optionally, an IP allowlist (`RTMP_PUBLISH_ALLOW`).
 - RTMP and publish-check logs are rotated daily and kept for 30 days by default.
 
@@ -65,16 +65,14 @@ When `HTTPS_PORT` is another port, include it: `https://stream01.example.com:444
 
 ```sh
 cp .env.example .env
-# Edit .env. Set CONTROL_PASSWORD and PUBLISH_TOKEN before exposing anything.
-# Optional: set VIEWER_PASSWORD for a viewer login that is not the admin one.
-# Without it, VIEWER_AUTH=auto reuses the admin password for playback.
+# Edit .env. Set AUTH_PASSWORD and PUBLISH_TOKEN before exposing anything.
 haproxy/render.sh
 docker compose build
 docker compose up -d
 docker compose ps
 ```
 
-If `CONTROL_USER` or `CONTROL_PASSWORD` is empty, `/control` returns `404` and `/stat` is reachable only from inside the container. With `VIEWER_AUTH=auto`, playback is protected when either the viewer or the admin password is set, and public when neither is. Set `VIEWER_PASSWORD` for a viewer login that cannot control the stream, or `VIEWER_AUTH=off` to make playback public. If `PUBLISH_TOKEN` is empty, RTMP publishing has no token check. Set the ones you need before exposing the service.
+`AUTH_PASSWORD` is required. The container exits if it is empty. The browser player, `/stat`, and `/control` always use `AUTH_USER` and `AUTH_PASSWORD`. `HLS_AUTH=off` leaves only the direct HLS URLs public. If `PUBLISH_TOKEN` is empty, RTMP publishing has no token check. Set the ones you need before exposing the service.
 
 Check a backend directly:
 
@@ -130,12 +128,12 @@ Continue through stream 9:
 
 A key other than the `name` in that container's `config/stream-N.json` is refused. If `PUBLISH_TOKEN` is set and the token is enabled for that stream, a missing or wrong token is also refused. The encoder sees a failed connection, and no HLS playlist is created for the wrong key. Recreate the containers after changing `name`, `PUBLISH_TOKEN`, or `RTMP_PUBLISH_ALLOW`.
 
-The token is enabled for every stream by default. To test with the token on some streams and off on others, set the global default to `0` and override the streams that need it:
+The token is enabled for every stream by default. `PUBLISH_TOKEN_ENABLED` and `PUBLISH_TOKEN_ENABLED_N` use `on` or `off`. `1` and `0` are also accepted. To test with the token on some streams and off on others, set the global default to `off` and override the streams that need it:
 
 ```dotenv
-PUBLISH_TOKEN_ENABLED=0
-PUBLISH_TOKEN_ENABLED_3=1
-PUBLISH_TOKEN_ENABLED_4=1
+PUBLISH_TOKEN_ENABLED=off
+PUBLISH_TOKEN_ENABLED_3=on
+PUBLISH_TOKEN_ENABLED_4=on
 ```
 
 Then render and recreate only the affected containers:
@@ -149,7 +147,7 @@ Streams 1, 2, and 5-9 keep running and accept the stream name alone. `haproxy/re
 
 Disabling the token does not disable the name check or `RTMP_PUBLISH_ALLOW`. Use it only as a deliberate, temporary test mode.
 
-The viewer never needs `PUBLISH_TOKEN`. Do not add it to `/stream.json`, the player, or any public URL. The token is only checked during the RTMP publish handshake, so turning it on or off for a stream changes nothing for viewers. Playback uses the viewer credentials when they are configured.
+The viewer never needs `PUBLISH_TOKEN`. Do not add it to `/stream.json`, the player, or any public URL. The token is only checked during the RTMP publish handshake, so turning it on or off for a stream changes nothing for viewers. The browser player always uses `AUTH_USER` and `AUTH_PASSWORD`. Direct HLS uses that same login only when `HLS_AUTH` is `on`.
 
 ### ffmpeg
 
@@ -170,16 +168,16 @@ RTMP_PUBLISH_ALLOW=203.0.113.10,198.51.100.0/24
 
 Recreate the containers after changing it. The RTMP server applies `allow publish` rules before it accepts a publisher. Docker-published ports can bypass host firewall rules; use the `DOCKER-USER` chain or a private `RTMP_BIND` address if you need network-level filtering.
 
-## Admin endpoints
+## Web login
 
-`/control` and `/stat` use the admin Basic Auth credentials `CONTROL_USER` and `CONTROL_PASSWORD`. The player page, `/stream.json`, and HLS use `VIEWER_USER` and `VIEWER_PASSWORD`. `VIEWER_AUTH=auto` (the default) reuses the admin account when no viewer password is set, so an existing admin password keeps the player protected. A separate viewer password cannot call `/control`.
+`AUTH_USER` and `AUTH_PASSWORD` are the one web login. They open the browser player, `/stream.json`, `/stat`, and `/control`. Direct HLS uses the same username and password when that stream’s `HLS_AUTH` is `on`. HLS does not use `PUBLISH_TOKEN`.
 
-`VIEWER_AUTH_N` overrides that one container. `auto` and `on` protect its player and HLS. `off` leaves them public. `/control` and `/stat` stay on the admin account either way. Render again and recreate that container after changing it. `docker compose restart` keeps the previous value.
+`HLS_AUTH_N` overrides HLS auth for that one container. `on` protects `/live/<key>.m3u8` and `/live/*.ts`. `off` leaves those HLS URLs public. `1` and `0` are also accepted. The browser player still asks for `AUTH_USER`. Render again and recreate that container after changing it. `docker compose restart` keeps the previous value.
 
 ```dotenv
-VIEWER_AUTH=auto
-VIEWER_AUTH_1=off
-VIEWER_AUTH_2=off
+HLS_AUTH=on
+HLS_AUTH_1=off
+HLS_AUTH_2=off
 ```
 
 `/control` exposes the nginx-rtmp `drop`, `record`, and `redirect` commands. All commands use GET. Every `/control` request must include the custom header `X-Stream-Control: 1`. This prevents a malicious page from triggering a command with the browser's cached Basic Auth credentials. A browser address bar, form, or `<img>` cannot set that header.
@@ -232,13 +230,13 @@ curl -u admin 'https://stream01.example.com/stat'
 
 `curl -u admin` prompts for the password. Each vhost controls and reports only its own stream. The control path format is `/control/<section>/<method>?args`, not `/control?method=...`. `/stat` returns the statistics page as HTML.
 
-If `CONTROL_USER` or `CONTROL_PASSWORD` is empty, `/control` returns `404` and `/stat` is reachable only from inside the container. `/stat` also checks that the Host header is `127.0.0.1` in that mode, so HAProxy traffic cannot reach it even though HAProxy connects from loopback. Recreate the containers after changing credentials:
+`AUTH_PASSWORD` is required. Recreate the containers after changing credentials:
 
 ```sh
 docker compose up -d --force-recreate
 ```
 
-`docker inspect` exposes `CONTROL_PASSWORD`, `VIEWER_PASSWORD`, and `PUBLISH_TOKEN`. To avoid that, use the matching `*_PASSWORD_FILE` or `PUBLISH_TOKEN_FILE` setting with a mounted file or Docker secret.
+`docker inspect` exposes `AUTH_PASSWORD` and `PUBLISH_TOKEN`. To avoid that, use `AUTH_PASSWORD_FILE` or `PUBLISH_TOKEN_FILE` with a mounted file or Docker secret.
 
 ## HAProxy
 
@@ -399,14 +397,14 @@ RTMP is plaintext and has no TLS.
 - `RTMP_PUBLISH_ALLOW=all` allows any publisher address. After you check `logs/stream-N/publish.log`, set the real publisher IP or CIDR there to restrict publishing.
 - Restrict the RTMP ports with a firewall, VPN, or private bind address. Docker-published ports can bypass UFW; use the `DOCKER-USER` chain.
 - HAProxy provides HTTPS for the player, `/control`, and `/stat`, and rejects `/internal/` paths.
-- Admin Basic Auth (`CONTROL_USER` / `CONTROL_PASSWORD`) protects `/control` and `/stat`. Viewer Basic Auth (`VIEWER_USER` / `VIEWER_PASSWORD`) protects the player, `/stream.json`, and HLS. With `VIEWER_AUTH=auto`, the admin account also protects playback when no viewer password is set.
+- `AUTH_USER` / `AUTH_PASSWORD` protects the browser player, `/stream.json`, `/control`, and `/stat`. The same login protects direct HLS when `HLS_AUTH=on`.
 - `/control` requires `X-Stream-Control: 1` in addition to Basic Auth. This blocks cross-site requests that reuse cached browser credentials.
 - `/control` and `/stat` are rate-limited to 5 requests per minute with a small burst. The player page allows 60 requests per second with a burst of 120. `limit_req` runs after `real_ip`, so the limit is per client address, not per HAProxy loopback address. HLS playlist and segment requests are not rate-limited, because a shared viewer network address could otherwise be throttled.
-- Without admin credentials, `/control` returns 404 and `/stat` returns 404 for any Host other than `127.0.0.1`, even through HAProxy.
+- `AUTH_PASSWORD` is required. The container exits if it is empty, so the player is never left public.
 - `/control` exposes `drop`, `record`, and `redirect`. These can disconnect clients, stop the current recording, or rename a live stream. Keep the password strong and use HTTPS.
 - `/crossdomain.xml` is not served. The statistics stylesheet is applied on the server and is not a separate URL.
 - Do not send Basic Auth over plain HTTP. Keep `HTTP_BIND=127.0.0.1` and publish only through HAProxy on `HTTPS_PORT`.
-- `docker inspect` exposes `CONTROL_PASSWORD`, `VIEWER_PASSWORD`, and `PUBLISH_TOKEN`. Use the matching `*_FILE` setting with a mounted file or Docker secret if that matters.
+- `docker inspect` exposes `AUTH_PASSWORD` and `PUBLISH_TOKEN`. Use `AUTH_PASSWORD_FILE` or `PUBLISH_TOKEN_FILE` with a mounted file or Docker secret if that matters.
 - Passwords are stored as SHA-512 crypt (`$6$`) in a `0640 root:nginx` file.
 - Containers drop all capabilities except the seven nginx needs (`CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `KILL`, `NET_BIND_SERVICE`, `SETGID`, `SETUID`), and set `no-new-privileges`, `pids_limit`, `mem_limit`, `cpus`, and a size-limited `/tmp`.
 - `RECORD_ENABLED=0` records nothing. Leave recording on for a short MP4 cache. `RECORD_RETENTION_HOURS` (default 2) is how long that cache is kept.
@@ -419,6 +417,18 @@ RTMP_BIND=10.0.0.10
 
 ## Configuration
 
+These `.env` names have different jobs. The web login is shared by every container. Only the publish-token flag and HLS auth switch can differ per container.
+
+| `.env` name | Purpose |
+|---|---|
+| `AUTH_USER` / `AUTH_PASSWORD` | Browser player on every stream, `/stat`, and `/control`. Also direct HLS when `HLS_AUTH=on`. |
+| `AUTH_PASSWORD_FILE` | Optional file or Docker secret for `AUTH_PASSWORD`. |
+| `HLS_AUTH` / `HLS_AUTH_N` | `on` or `off` for direct HLS username and password. `1` and `0` are also accepted. The browser player still requires `AUTH_USER`. |
+| `PUBLISH_TOKEN` / `PUBLISH_TOKEN_ENABLED_N` | RTMP publish only. The enable flag uses `on` or `off`. `1` and `0` are also accepted. Viewers never send this token. |
+| Stream `name` in `config/stream-N.json` | RTMP key only. |
+
+`/stat` can be opened in a browser after the `AUTH_USER` prompt. `/control` also needs the header `X-Stream-Control: 1`, so a browser address bar returns `403`.
+
 Edit `.env`:
 
 ```dotenv
@@ -428,25 +438,22 @@ HTTP_BIND=127.0.0.1
 # Publisher token. Append ?token=SECRET to the RTMP stream key.
 PUBLISH_TOKEN=
 # PUBLISH_TOKEN_FILE=/run/secrets/publish_token
-PUBLISH_TOKEN_ENABLED=1
-# PUBLISH_TOKEN_ENABLED_3=1
+PUBLISH_TOKEN_ENABLED=on
+# PUBLISH_TOKEN_ENABLED_3=on
 # all, or comma-separated IPs/CIDRs once you know the publisher address.
 RTMP_PUBLISH_ALLOW=all
 
 # Host directory for publish.log and rtmp.log, one per stream.
 LOG_DIR=./logs
 
-# Viewer Basic Auth for the player, stream.json, and HLS.
-# auto reuses the admin account when VIEWER_PASSWORD is empty.
-VIEWER_AUTH=auto
-# VIEWER_AUTH_1=off
-VIEWER_USER=viewer
-VIEWER_PASSWORD=
+# One web login for the player, /stat, /control, and HLS when HLS_AUTH=on.
+AUTH_USER=admin
+AUTH_PASSWORD=
+# AUTH_PASSWORD_FILE=/run/secrets/auth_password
 
-# Admin Basic Auth for /control and /stat.
-CONTROL_USER=admin
-CONTROL_PASSWORD=
-# CONTROL_PASSWORD_FILE=/run/secrets/control_password
+# Direct HLS auth. on requires AUTH_USER. off leaves HLS public. 1 and 0 also work.
+HLS_AUTH=on
+# HLS_AUTH_1=off
 
 LOG_RETENTION_DAYS=30
 RECORD_ENABLED=1
@@ -480,7 +487,7 @@ HTTP_PORT_1=18080
 
 `.env` is ignored by git. Do not commit real credentials, `compose.yaml`, `haproxy/streams.cfg`, or `haproxy/certbot.sh`.
 
-Changing the stream count, hostnames, ports, `LOG_DIR`, `PUBLISH_TOKEN_ENABLED`, `PUBLISH_TOKEN_ENABLED_N`, `VIEWER_AUTH`, `VIEWER_AUTH_N`, `CONTROL_USER`, `CONTROL_PASSWORD`, or the contents of `CONTROL_PASSWORD_FILE` requires rendering again and recreating the containers. After lowering `STREAM_COUNT`, `--remove-orphans` stops the extra containers and removes their empty log directories:
+Changing the stream count, hostnames, ports, `LOG_DIR`, `PUBLISH_TOKEN_ENABLED`, `PUBLISH_TOKEN_ENABLED_N`, `HLS_AUTH`, `HLS_AUTH_N`, `AUTH_USER`, `AUTH_PASSWORD`, or the contents of `AUTH_PASSWORD_FILE` requires rendering again and recreating the containers. After lowering `STREAM_COUNT`, `--remove-orphans` stops the extra containers and removes their empty log directories:
 
 ```sh
 haproxy/render.sh
@@ -562,12 +569,12 @@ If that fails, check the container health and logs.
 
 Browsers allow muted autoplay but may still block playback in some configurations. Press the play button.
 
-**`/control` returns 404**
+**The container exits at startup**
 
-`CONTROL_USER` or `CONTROL_PASSWORD` is empty, or the containers have not been recreated after the `.env` change. Check the container environment:
+`AUTH_PASSWORD` is empty, or the containers have not been recreated after the `.env` change. Check the container environment:
 
 ```sh
-docker compose exec nginx-live-1 env | grep CONTROL_
+docker compose exec stream-1 env | grep AUTH_
 ```
 
 Then recreate the containers:
@@ -587,15 +594,11 @@ curl -u admin -H 'X-Stream-Control: 1' \
 
 **`/` or `/live/*.m3u8` returns 401**
 
-`VIEWER_PASSWORD` is set, or `VIEWER_AUTH=auto` reused the admin password. Use the viewer credentials, set a separate `VIEWER_PASSWORD`, or set `VIEWER_AUTH=off` for a public player.
+The browser player always requires `AUTH_USER` and `AUTH_PASSWORD`. Direct HLS returns `401` when that stream’s `HLS_AUTH` is `on`. Use the same login, or set `HLS_AUTH_N=off` if that stream’s HLS URL should be public.
 
 **`/control` or `/stat` returns 401**
 
-Admin Basic Auth is enabled. Use `curl -u admin ...` and enter the password, or use the browser password prompt. If the password was changed, recreate the containers.
-
-**`/stat` returns 404 or 403**
-
-A 404 means the Host header was not `127.0.0.1`, so `/stat` is reachable only from inside the container. That is expected when admin credentials are empty. A 403 means the request reached the allowlist from a non-loopback address. When credentials are set, `/stat` needs admin Basic Auth.
+These URLs use `AUTH_USER` and `AUTH_PASSWORD`. Use `curl -u admin ...` and enter the password, or use the browser password prompt for `/stat`. If the password was changed, recreate the containers.
 
 **A request returns 429**
 

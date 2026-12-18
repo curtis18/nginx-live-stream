@@ -44,12 +44,9 @@ x-stream: &stream
     start_period: 15s
 
 x-stream-env: &stream-env
-  CONTROL_USER: "${CONTROL_USER:-admin}"
-  CONTROL_PASSWORD: "${CONTROL_PASSWORD:-}"
-  CONTROL_PASSWORD_FILE: "${CONTROL_PASSWORD_FILE:-}"
-  VIEWER_USER: "${VIEWER_USER:-viewer}"
-  VIEWER_PASSWORD: "${VIEWER_PASSWORD:-}"
-  VIEWER_PASSWORD_FILE: "${VIEWER_PASSWORD_FILE:-}"
+  AUTH_USER: "${AUTH_USER:-admin}"
+  AUTH_PASSWORD: "${AUTH_PASSWORD:-}"
+  AUTH_PASSWORD_FILE: "${AUTH_PASSWORD_FILE:-}"
   PUBLISH_TOKEN: "${PUBLISH_TOKEN:-}"
   PUBLISH_TOKEN_FILE: "${PUBLISH_TOKEN_FILE:-}"
   RTMP_PUBLISH_ALLOW: "${RTMP_PUBLISH_ALLOW:-all}"
@@ -73,7 +70,7 @@ services:
       <<: *stream-env
       RECORD_SLOT: stream-@@N@@
       PUBLISH_TOKEN_ENABLED: "@@PT_ENABLED@@"
-      VIEWER_AUTH: "@@VIEWER_AUTH@@"
+      HLS_AUTH: "@@HLS_AUTH@@"
     ports:
       - "${RTMP_BIND:-0.0.0.0}:${RTMP_PORT_@@N@@:-@@RTMP@@}:1935"
       - "${HTTP_BIND:-127.0.0.1}:${HTTP_PORT_@@N@@:-@@HTTP@@}:80"

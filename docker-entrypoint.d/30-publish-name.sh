@@ -29,7 +29,7 @@ enabled="${PUBLISH_TOKEN_ENABLED:-1}"
 case "$enabled" in
     1|true|TRUE|yes|YES|on|ON) enabled=1 ;;
     0|false|FALSE|no|NO|off|OFF) enabled=0 ;;
-    *) fail "PUBLISH_TOKEN_ENABLED must be 0 or 1" ;;
+    *) fail "PUBLISH_TOKEN_ENABLED must be on or off" ;;
 esac
 
 if [ -n "$token" ]; then
