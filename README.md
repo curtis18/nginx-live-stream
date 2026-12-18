@@ -7,7 +7,7 @@ Nine isolated nginx RTMP/HLS stream containers.
 - HAProxy terminates TLS on **HTTPS_PORT** (default **443**) and forwards each public hostname to one container.
 - The container HTTP ports in `.env` (default **18080–18088**) are bound to loopback and are only for HAProxy.
 - Recordings are written to one shared Docker volume and cleaned up automatically.
-- The player page, `/stream.json`, and HLS use viewer Basic Auth. `VIEWER_AUTH=auto` keeps them protected whenever a password exists, and `VIEWER_AUTH=off` always makes playback public.
+- The player page, `/stream.json`, and HLS use viewer Basic Auth. `VIEWER_AUTH=auto` keeps them protected whenever a password exists, and `VIEWER_AUTH=off` always makes playback public. `VIEWER_AUTH_N` sets one container.
 - RTMP publishing can require a token (`PUBLISH_TOKEN`) and, optionally, an IP allowlist (`RTMP_PUBLISH_ALLOW`).
 - RTMP and publish-check logs are rotated daily and kept for 30 days by default.
 
@@ -173,6 +173,14 @@ Recreate the containers after changing it. The RTMP server applies `allow publis
 ## Admin endpoints
 
 `/control` and `/stat` use the admin Basic Auth credentials `CONTROL_USER` and `CONTROL_PASSWORD`. The player page, `/stream.json`, and HLS use `VIEWER_USER` and `VIEWER_PASSWORD`. `VIEWER_AUTH=auto` (the default) reuses the admin account when no viewer password is set, so an existing admin password keeps the player protected. A separate viewer password cannot call `/control`.
+
+`VIEWER_AUTH_N` overrides that one container. `auto` and `on` protect its player and HLS. `off` leaves them public. `/control` and `/stat` stay on the admin account either way. Render again and recreate that container after changing it. `docker compose restart` keeps the previous value.
+
+```dotenv
+VIEWER_AUTH=auto
+VIEWER_AUTH_1=off
+VIEWER_AUTH_2=off
+```
 
 `/control` exposes the nginx-rtmp `drop`, `record`, and `redirect` commands. All commands use GET. Every `/control` request must include the custom header `X-Stream-Control: 1`. This prevents a malicious page from triggering a command with the browser's cached Basic Auth credentials. A browser address bar, form, or `<img>` cannot set that header.
 
@@ -431,6 +439,7 @@ LOG_DIR=./logs
 # Viewer Basic Auth for the player, stream.json, and HLS.
 # auto reuses the admin account when VIEWER_PASSWORD is empty.
 VIEWER_AUTH=auto
+# VIEWER_AUTH_1=off
 VIEWER_USER=viewer
 VIEWER_PASSWORD=
 
@@ -471,7 +480,7 @@ HTTP_PORT_1=18080
 
 `.env` is ignored by git. Do not commit real credentials, `compose.yaml`, `haproxy/streams.cfg`, or `haproxy/certbot.sh`.
 
-Changing the stream count, hostnames, ports, `LOG_DIR`, `PUBLISH_TOKEN_ENABLED`, `PUBLISH_TOKEN_ENABLED_N`, `CONTROL_USER`, `CONTROL_PASSWORD`, or the contents of `CONTROL_PASSWORD_FILE` requires rendering again and recreating the containers. After lowering `STREAM_COUNT`, `--remove-orphans` stops the extra containers and removes their empty log directories:
+Changing the stream count, hostnames, ports, `LOG_DIR`, `PUBLISH_TOKEN_ENABLED`, `PUBLISH_TOKEN_ENABLED_N`, `VIEWER_AUTH`, `VIEWER_AUTH_N`, `CONTROL_USER`, `CONTROL_PASSWORD`, or the contents of `CONTROL_PASSWORD_FILE` requires rendering again and recreating the containers. After lowering `STREAM_COUNT`, `--remove-orphans` stops the extra containers and removes their empty log directories:
 
 ```sh
 haproxy/render.sh
@@ -490,7 +499,7 @@ Public hostnames come from `HOST_PREFIX` and `DOMAIN`. `haproxy/render.sh` write
 
 ## Build details
 
-- nginx **1.30.8**
+- nginx **1.30.9**
 - Alpine **3.24.4**
 - nginx-rtmp-module **1.2.2**
 - video.js **8.24.2**, vendored locally

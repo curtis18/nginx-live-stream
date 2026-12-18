@@ -1,6 +1,6 @@
 ARG ALPINE_IMAGE=alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
-ARG NGINX_IMAGE=nginx:1.30.8-alpine3.24@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
-ARG NGINX_VERSION=1.30.8
+ARG NGINX_IMAGE=nginx:1.30.9-alpine3.24@sha256:f4d899d80aace5e118306956588eb256be0a1bcac97058d98e4788cd1c9082d5
+ARG NGINX_VERSION=1.30.9
 ARG NGINX_RTMP_MODULE_VERSION=1.2.2
 
 FROM ${ALPINE_IMAGE} AS builder
@@ -20,7 +20,7 @@ RUN apk add --no-cache \
         tar
 
 RUN wget -q "https://nginx.org/download/nginx-${NGINX_VERSION}.tar.gz" -O /tmp/nginx.tar.gz \
-    && echo "f867314ada32e717b949930859656c48a72dc6657aec598db58af2f98a40e1c1  /tmp/nginx.tar.gz" | sha256sum -c - \
+    && echo "ac9d2bdee6da1f98e12eedf25775048dab2ca2253a4979f54f0402eaaf414039  /tmp/nginx.tar.gz" | sha256sum -c - \
     && tar -xzf /tmp/nginx.tar.gz -C /tmp
 
 RUN wget -q "https://github.com/arut/nginx-rtmp-module/archive/refs/tags/v${NGINX_RTMP_MODULE_VERSION}.tar.gz" -O /tmp/rtmp.tar.gz \

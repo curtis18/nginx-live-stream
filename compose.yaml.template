@@ -48,7 +48,6 @@ x-stream-env: &stream-env
   CONTROL_PASSWORD: "${CONTROL_PASSWORD:-}"
   CONTROL_PASSWORD_FILE: "${CONTROL_PASSWORD_FILE:-}"
   VIEWER_USER: "${VIEWER_USER:-viewer}"
-  VIEWER_AUTH: "${VIEWER_AUTH:-auto}"
   VIEWER_PASSWORD: "${VIEWER_PASSWORD:-}"
   VIEWER_PASSWORD_FILE: "${VIEWER_PASSWORD_FILE:-}"
   PUBLISH_TOKEN: "${PUBLISH_TOKEN:-}"
@@ -74,6 +73,7 @@ services:
       <<: *stream-env
       RECORD_SLOT: stream-@@N@@
       PUBLISH_TOKEN_ENABLED: "@@PT_ENABLED@@"
+      VIEWER_AUTH: "@@VIEWER_AUTH@@"
     ports:
       - "${RTMP_BIND:-0.0.0.0}:${RTMP_PORT_@@N@@:-@@RTMP@@}:1935"
       - "${HTTP_BIND:-127.0.0.1}:${HTTP_PORT_@@N@@:-@@HTTP@@}:80"
